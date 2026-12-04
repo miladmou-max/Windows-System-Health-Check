@@ -518,7 +518,6 @@ try {
     elseif ($ramUsage -ge 80) {
         $ramStatus = "WARNING"
     }
-   
     else {
         $ramStatus = "OK"
     }
@@ -1909,13 +1908,22 @@ try {
     Write-Host "`n==================================" -ForegroundColor Cyan
 
     if ($hadErrors) {
-        Write-Log -Message "Health Check completed with errors." -Level WARNING
-        Write-Host "Health check completed with errors." -ForegroundColor Yellow
+        Write-Log -Message "Health Check execution completed with errors. Overall Health: $overallStatus" -Level WARNING
+        Write-Host "Health Check execution completed with errors." -ForegroundColor Yellow
     }
     else {
-        Write-Log -Message "Health Check completed successfully." -Level INFO
-        Write-Host "Health check completed successfully." -ForegroundColor Green
+        Write-Log -Message "Health Check execution completed. Overall Health: $overallStatus" -Level INFO
+        Write-Host "Health Check execution completed." -ForegroundColor Green
     }
+
+    Write-Host "Overall System Health: $overallStatus" -ForegroundColor $(
+        switch ($overallStatus) {
+            "OK"       { "Green" }
+            "WARNING"  { "Yellow" }
+            "CRITICAL" { "Red" }
+            default    { "Gray" }
+        }
+    )
 
     Write-Log -Message "Reports saved to: $reportDirectory" -Level INFO
     Write-Host "Reports folder: $reportDirectory" -ForegroundColor Cyan
