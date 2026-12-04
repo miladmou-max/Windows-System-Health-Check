@@ -588,7 +588,7 @@ try {
 catch {
     $hadErrors = $true
 
-    $ramStatus = "WARNING"
+    $ramStatus = "UNKNOWN"
 
     Write-Log -Message "Could not collect RAM information." `
         -Level ERROR -ErrorRecord $_
@@ -924,6 +924,12 @@ elseif ($diskStatus -eq "WARNING" -or
 
     $overallStatus = "WARNING"
 }
+elseif ($cpuStatus -eq "UNKNOWN" -or
+        $ramStatus -eq "UNKNOWN" -or
+        $physicalDiskStatus -eq "UNKNOWN") {
+
+    $overallStatus = "UNKNOWN"
+}
 else {
     $overallStatus = "OK"
 }
@@ -934,8 +940,8 @@ $overallLogLevel = switch ($overallStatus) {
     "OK"       { "INFO" }
     "WARNING"  { "WARNING" }
     "CRITICAL" { "CRITICAL" }
+    "UNKNOWN"  { "WARNING" }
 }
-
 Write-Log -Message "Overall Health: $overallStatus | Disk: $diskStatus | Physical Disk: $physicalDiskStatus | CPU: $cpuStatus | RAM: $ramStatus | Network: $networkStatus | Battery: $batteryStatus" -Level $overallLogLevel
 
 # Create summary report
