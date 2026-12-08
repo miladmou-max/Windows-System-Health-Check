@@ -224,63 +224,151 @@ try {
             continue
         }
 
-        $result = & $smartctlCommand.Source -a -j `
-            $device.name -d $device.type 2>$null |
-            ConvertFrom-Json -ErrorAction Stop
+                try {
+            $result = & $smartctlCommand.Source -a -j `
+                $device.name -d $device.type 2>$null |
+                ConvertFrom-Json -ErrorAction Stop
 
-        $smart = $result.nvme_smart_health_information_log
+            $smart = $result.nvme_smart_health_information_log
+        }
+catch {
+    $nvmeHealth += [PSCustomObject]@{
+        Device            = $device.name
+        Temperature       = $null
+        AvailableSpare    = $null
+        PercentageUsed    = $null
+        MediaErrors       = $null
+        ErrorLogEntries   = $null
+        TemperatureStatus = "UNKNOWN"
+        HealthStatus      = "UNKNOWN"
+    }
+
+    Write-Host "SMART read failed for $($device.name). Status: UNKNOWN" `
+        -ForegroundColor Yellow
+
+    continue
+}
 
         if ($null -eq $smart) {
-            continue
+
+    $nvmeHealth += [PSCustomObject]@{
+        Device            = $device.name
+        Temperature       = $null
+        AvailableSpare    = $null
+        PercentageUsed    = $null
+        MediaErrors       = $null
+        ErrorLogEntries   = $null
+        TemperatureStatus = "UNKNOWN"
+        HealthStatus      = "UNKNOWN"
+    }
+
+    Write-Host "Device: $($device.name)"
+    Write-Host "SMART data unavailable. Status: UNKNOWN" `
+        -ForegroundColor Yellow
+
+    continue
+}
+
+        $temperature = $null
+        $tempStatus = "UNKNOWN"
+
+        if ($null -ne $smart.temperature -and
+            "$($smart.temperature)" -match '^\d+$') {
+
+            $temperature = [int]$smart.temperature
+
+            if ($temperature -ge 80) {
+                $tempStatus = "CRITICAL"
+            }
+            elseif ($temperature -ge 70) {
+                $tempStatus = "WARNING"
+            }
+            else {
+                $tempStatus = "OK"
+            }
+        }
+        $healthStatus = "UNKNOWN"
+
+        $requiredFields = @(
+            $smart.percentage_used
+            $smart.available_spare
+            $smart.available_spare_threshold
+            $smart.media_errors
+            $smart.critical_warning
+        )
+
+        if (
+            @($requiredFields | Where-Object {
+                $null -eq $_ -or "$_" -notmatch '^\d+$'
+            }).Count -eq 0 -and
+            $result.smart_status.passed -is [bool]
+        ) {
+
+            $percentageUsed = [int]$smart.percentage_used
+            $availableSpare = [int]$smart.available_spare
+            $spareThreshold = [int]$smart.available_spare_threshold
+            $mediaErrors = [long]$smart.media_errors
+            $criticalWarning = [long]$smart.critical_warning
+            $smartPassed = $result.smart_status.passed
+
+            if (
+                $criticalWarning -ne 0 -or
+                -not $smartPassed -or
+                $percentageUsed -ge 100 -or
+                $availableSpare -eq 0
+            ) {
+                $healthStatus = "CRITICAL"
+            }
+            elseif (
+                $percentageUsed -ge 90 -or
+                $availableSpare -le $spareThreshold -or
+                $mediaErrors -gt 0
+            ) {
+                $healthStatus = "WARNING"
+            }
+            else {
+                $healthStatus = "OK"
+            }
         }
 
-        $temperature = [int]$smart.temperature
-
-        if ($temperature -ge 80) {
-            $tempStatus = "CRITICAL"
-        }
-        elseif ($temperature -ge 70) {
-            $tempStatus = "WARNING"
-        }
-        else {
-            $tempStatus = "OK"
-        }
 
         $nvmeHealth += [PSCustomObject]@{
-            Device         = $device.name
-            Temperature    = $temperature
-            AvailableSpare = $smart.available_spare
-            PercentageUsed = $smart.percentage_used
-            MediaErrors    = $smart.media_errors
-            ErrorLogEntries = $smart.num_err_log_entries
+            Device            = $device.name
+            Temperature       = $temperature
+            AvailableSpare    = $smart.available_spare
+            PercentageUsed    = $smart.percentage_used
+            MediaErrors       = $smart.media_errors
+            ErrorLogEntries   = $smart.num_err_log_entries
             TemperatureStatus = $tempStatus
-            HealthStatus = $healthStatus
+            HealthStatus      = $healthStatus
         }
 
         Write-Host "Device: $($device.name)"
         Write-Host "Temperature: $temperature C"
-        Write-Host "Status: $tempStatus"
+        Write-Host "Temperature Status: $tempStatus"
+        Write-Host "Health Status: $healthStatus"
     }
+    if (@($nvmeHealth).Count -gt 0) {
 
-$percentageUsed = [int]$smart.percentage_used
-$availableSpare = [int]$smart.available_spare
-$spareThreshold = [int]$smart.available_spare_threshold
-$mediaErrors = [long]$smart.media_errors
-
-if ($percentageUsed -ge 100 -or $availableSpare -eq 0) {
-    $healthStatus = "CRITICAL"
-}
-elseif (
-    $percentageUsed -ge 90 -or
-    $availableSpare -le $spareThreshold -or
-    $mediaErrors -gt 0
-) {
-    $healthStatus = "WARNING"
-}
-else {
-    $healthStatus = "OK"
-}
-
+        if (@($nvmeHealth | Where-Object {
+            $_.TemperatureStatus -eq "CRITICAL"
+        }).Count -gt 0) {
+            $nvmeTemperatureStatus = "CRITICAL"
+        }
+        elseif (@($nvmeHealth | Where-Object {
+            $_.TemperatureStatus -eq "WARNING"
+        }).Count -gt 0) {
+            $nvmeTemperatureStatus = "WARNING"
+        }
+        elseif (@($nvmeHealth | Where-Object {
+            $_.TemperatureStatus -eq "UNKNOWN"
+        }).Count -gt 0) {
+            $nvmeTemperatureStatus = "UNKNOWN"
+        }
+        else {
+            $nvmeTemperatureStatus = "OK"
+        }
+    }
     if (@($nvmeHealth).Count -eq 0) {
         Write-Host "No NVMe device detected or SMART data unavailable." `
             -ForegroundColor Yellow
@@ -294,22 +382,6 @@ catch {
     else {
         Write-Host "NVMe SMART information unavailable." `
             -ForegroundColor Yellow
-    }
-}
-
-if (@($nvmeHealth).Count -gt 0) {
-    if (@($nvmeHealth | Where-Object {
-        $_.TemperatureStatus -eq "CRITICAL"
-    }).Count -gt 0) {
-        $nvmeTemperatureStatus = "CRITICAL"
-    }
-    elseif (@($nvmeHealth | Where-Object {
-        $_.TemperatureStatus -eq "WARNING"
-    }).Count -gt 0) {
-        $nvmeTemperatureStatus = "WARNING"
-    }
-    else {
-        $nvmeTemperatureStatus = "OK"
     }
 }
 
@@ -328,6 +400,11 @@ if (@($nvmeHealth).Count -gt 0) {
         $_.HealthStatus -eq "WARNING"
     }).Count -gt 0) {
         $nvmeHealthStatus = "WARNING"
+    }
+    elseif (@($nvmeHealth | Where-Object {
+        $_.HealthStatus -eq "UNKNOWN"
+    }).Count -gt 0) {
+        $nvmeHealthStatus = "UNKNOWN"
     }
     else {
         $nvmeHealthStatus = "OK"
