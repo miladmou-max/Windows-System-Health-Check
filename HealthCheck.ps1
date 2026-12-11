@@ -210,7 +210,7 @@ catch {
 Write-Host "`n--- NVMe Temperature Monitoring ---" -ForegroundColor Yellow
 
 $nvmeHealth = @()
-$nvmeTemperatureStatus = "UNKNOWN"
+$nvmeTemperatureStatus = "N/A"
 
 try {
     $smartctlCommand = Get-Command smartctl -ErrorAction Stop
@@ -387,7 +387,7 @@ catch {
 
 # NVMe Overall Health Status
 
-$nvmeHealthStatus = "UNKNOWN"
+$nvmeHealthStatus = "N/A"
 
 if (@($nvmeHealth).Count -gt 0) {
 
@@ -1004,7 +1004,8 @@ elseif ($diskStatus -eq "WARNING" -or
 elseif ($cpuStatus -eq "UNKNOWN" -or
         $ramStatus -eq "UNKNOWN" -or
         $physicalDiskStatus -eq "UNKNOWN" -or
-        $nvmeHealthStatus -eq "UNKNOWN") {
+        $nvmeHealthStatus -eq "UNKNOWN" -or
+        $nvmeTemperatureStatus -eq "UNKNOWN") {
 
     $overallStatus = "UNKNOWN"
 }
