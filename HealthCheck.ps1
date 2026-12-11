@@ -1566,7 +1566,7 @@ body {
     background: #f8fafc;
     padding: 12px;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: 14px;
 }
 
 .metrics-grid {
@@ -1636,7 +1636,7 @@ body {
 table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 13px;
+    font-size: 14px;
 }
 
 th, td {
@@ -1665,7 +1665,7 @@ tr:last-child td {
     background: #f8fafc;
     padding: 14px;
     border-radius: 8px;
-    font-size: 13px;
+    font-size: 14px;
 }
 
 .detail-label {
@@ -1681,7 +1681,7 @@ tr:last-child td {
 
 .status-line {
     margin-top: 12px;
-    font-size: 13px;
+    font-size: 14px;
 }
 
 footer {
@@ -1711,7 +1711,7 @@ footer {
     }
 
     table {
-        font-size: 11px;
+        font-size: 12px;
     }
 
     th, td {
