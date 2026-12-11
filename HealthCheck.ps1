@@ -380,6 +380,9 @@ catch {
             -ForegroundColor Yellow
     }
     else {
+        $nvmeTemperatureStatus = "UNKNOWN"
+        $nvmeHealthStatus = "UNKNOWN"
+
         Write-Host "NVMe SMART information unavailable." `
             -ForegroundColor Yellow
     }
