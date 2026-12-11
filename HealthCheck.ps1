@@ -1042,7 +1042,28 @@ NVMeHealthStatus      = $nvmeHealthStatus
     NetworkStatus        = $networkStatus
     OverallStatus        = $overallStatus
 }
+# Export NVMe report
+if ($nvmeHealth.Count -gt 0) {
+    try {
+        $nvmeReportPath = Join-Path $reportDirectory "NVMeReport.csv"
 
+        $nvmeHealth | Export-Csv -Path $nvmeReportPath `
+            -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+
+        Write-Host "NVMe report saved: $nvmeReportPath" `
+            -ForegroundColor Green
+    }
+    catch {
+        $hadErrors = $true
+
+        Write-Log -Message "Could not save NVMe report." `
+            -Level ERROR -ErrorRecord $_
+    }
+}
+else {
+    Write-Host "No NVMe report created: No NVMe device detected." `
+        -ForegroundColor Gray
+}
 # Display results
 Write-Host "Disk status:    $diskStatus"
 
@@ -1333,6 +1354,48 @@ $physicalDiskStatusColor = switch ($physicalDiskStatus) {
     "CRITICAL" { "#dc3545" }
     "UNKNOWN"  { "#6c757d" }
     default    { "#6c757d" }
+}
+
+$nvmeRows = foreach ($nvme in $nvmeHealth) {
+
+    $healthColor = switch ($nvme.HealthStatus) {
+        "OK"       { "#198754" }
+        "WARNING"  { "#ffc107" }
+        "CRITICAL" { "#dc3545" }
+        default    { "#6c757d" }
+    }
+
+    $temperatureColor = switch ($nvme.TemperatureStatus) {
+        "OK"       { "#198754" }
+        "WARNING"  { "#ffc107" }
+        "CRITICAL" { "#dc3545" }
+        default    { "#6c757d" }
+    }
+
+    $temperature = if ($null -ne $nvme.Temperature) {
+        "$($nvme.Temperature) &deg;C"
+    } else { "N/A" }
+
+    $availableSpare = if ($null -ne $nvme.AvailableSpare) {
+        "$($nvme.AvailableSpare)%"
+    } else { "N/A" }
+
+    $percentageUsed = if ($null -ne $nvme.PercentageUsed) {
+        "$($nvme.PercentageUsed)%"
+    } else { "N/A" }
+
+    @"
+<tr>
+    <td>$($nvme.Device)</td>
+    <td>$temperature</td>
+    <td>$availableSpare</td>
+    <td>$percentageUsed</td>
+    <td>$($nvme.MediaErrors)</td>
+    <td>$($nvme.ErrorLogEntries)</td>
+    <td style="color:$temperatureColor;font-weight:bold">$($nvme.TemperatureStatus)</td>
+    <td style="color:$healthColor;font-weight:bold">$($nvme.HealthStatus)</td>
+</tr>
+"@
 }
 
     $diskRows = foreach ($disk in $systemReport) {
@@ -1878,61 +1941,25 @@ footer {
             <span class="detail-label">Operational Status</span>
             <span class="detail-value">$($diskReport.OperationalStatus)</span>
         </div>
-
-        <div class="detail-item">
-            <span class="detail-label">NVMe Temperature</span>
-            <span class="detail-value">
-                $(if ($nvmeHealth.Count -gt 0) {
-                    "$($nvmeHealth[0].Temperature) &#176;C"
-                } else {
-                    "N/A"
-                })
-            </span>
-        </div>
-
-        <div class="detail-item">
-            <span class="detail-label">Temperature Status</span>
-            <span class="detail-value" style="color:$nvmeTemperatureStatusColor">$nvmeTemperatureStatus</span>
-        </div>
-
-        <div class="detail-item">
-            <span class="detail-label">NVMe Health Status</span>
-            <span class="detail-value" style="color:$nvmeHealthStatusColor">$nvmeHealthStatus</span>
-        </div>
-
-        <div class="detail-item">
-            <span class="detail-label">Available Spare</span>
-            <span class="detail-value">
-                $(if ($nvmeHealth.Count -gt 0) {
-                    "$($nvmeHealth[0].AvailableSpare)%"
-                } else {
-                    "N/A"
-                })
-            </span>
-        </div>
-
-        <div class="detail-item">
-            <span class="detail-label">Percentage Used</span>
-            <span class="detail-value">
-                $(if ($nvmeHealth.Count -gt 0) {
-                    "$($nvmeHealth[0].PercentageUsed)%"
-                } else {
-                    "N/A"
-                })
-            </span>
-        </div>
-
-        <div class="detail-item">
-            <span class="detail-label">Media Errors</span>
-            <span class="detail-value">
-                $(if ($nvmeHealth.Count -gt 0) {
-                    $nvmeHealth[0].MediaErrors
-                } else {
-                    "N/A"
-                })
-            </span>
-        </div>
     </div>
+    <h3>NVMe Device Details</h3>
+<table>
+    <tr>
+        <th>Device</th>
+        <th>Temperature</th>
+        <th>Available Spare</th>
+        <th>Percentage Used</th>
+        <th>Media Errors</th>
+        <th>Error Log Entries</th>
+        <th>Temperature Status</th>
+        <th>Health Status</th>
+    </tr>
+    $(if ($nvmeRows.Count -gt 0) {
+        $nvmeRows -join "`n"
+    } else {
+        '<tr><td colspan="8">No NVMe devices detected</td></tr>'
+    })
+</table>
 </div>
 
 <div class="card">
