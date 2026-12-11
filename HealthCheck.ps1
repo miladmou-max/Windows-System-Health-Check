@@ -1003,7 +1003,8 @@ elseif ($diskStatus -eq "WARNING" -or
 }
 elseif ($cpuStatus -eq "UNKNOWN" -or
         $ramStatus -eq "UNKNOWN" -or
-        $physicalDiskStatus -eq "UNKNOWN") {
+        $physicalDiskStatus -eq "UNKNOWN" -or
+        $nvmeHealthStatus -eq "UNKNOWN") {
 
     $overallStatus = "UNKNOWN"
 }
@@ -1059,8 +1060,11 @@ if ($overallStatus -eq "OK") {
 elseif ($overallStatus -eq "WARNING") {
     Write-Host "Overall status: WARNING" -ForegroundColor Yellow
 }
-else {
+elseif ($overallStatus -eq "CRITICAL") {
     Write-Host "Overall status: CRITICAL" -ForegroundColor Red
+}
+else {
+    Write-Host "Overall status: UNKNOWN" -ForegroundColor Yellow
 }
 
 # Export summary
