@@ -677,7 +677,13 @@ catch {
 # 11. Battery Monitoring
 
 Write-Host "`n--- Battery Information ---" -ForegroundColor Yellow
-if (-not $BatteryFailed) {
+$batteryInfo = Get-CimInstance -ClassName Win32_Battery `
+    -ErrorAction SilentlyContinue
+
+if ($null -eq $batteryInfo) {
+    $batteryStatus = "N/A"
+}
+if (-not $BatteryFailed -and $null -ne $batteryInfo) {
 try {
     $batteryReportPath = Join-Path $env:TEMP "BatteryReport.html"
 
@@ -718,18 +724,6 @@ $batteryText = [System.Net.WebUtility]::HtmlDecode(
 
     if ($designCapacity -le 0 -or $fullChargeCapacity -le 0) {
     throw "Invalid battery capacity values."
-}
-
-$batteryInfo = Get-CimInstance -ClassName Win32_Battery `
-    -ErrorAction SilentlyContinue
-
-if ($null -eq $batteryInfo) {
-    throw "Battery information is unavailable through WMI."
-}
-
-if ($null -eq $batteryInfo.DesignCapacity -or
-    $null -eq $batteryInfo.FullChargeCapacity) {
-    throw "Battery capacity data is incomplete. Health cannot be verified."
 }
 
     $batteryHealth = [math]::Round(
@@ -812,6 +806,38 @@ catch {
             -Level ERROR -ErrorRecord $_
     }
 }
+}
+# Handle systems without a battery
+
+if (-not $BatteryFailed -and $null -eq $batteryInfo) {
+
+    $designCapacity = "N/A"
+    $fullChargeCapacity = "N/A"
+    $batteryHealth = "N/A"
+    $batteryWear = "N/A"
+    $batteryStatus = "N/A"
+
+    $batteryReport = [PSCustomObject]@{
+        ComputerName          = $env:COMPUTERNAME
+        ReportDate            = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+        DesignCapacitymWh     = $designCapacity
+        FullChargeCapacitymWh = $fullChargeCapacity
+        BatteryHealthPercent  = $batteryHealth
+        BatteryWearPercent    = $batteryWear
+        Status                = $batteryStatus
+        StatusReason          = "No battery detected."
+    }
+
+    Write-Host "No battery detected. Battery monitoring skipped." `
+        -ForegroundColor Gray
+
+    $batteryCsvPath = Join-Path $reportDirectory "BatteryReport.csv"
+
+    $batteryReport | Export-Csv -Path $batteryCsvPath `
+        -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+
+    Write-Host "Battery report saved: $batteryCsvPath" `
+        -ForegroundColor Green
 }
 # Manual Battery Failure Override
 
