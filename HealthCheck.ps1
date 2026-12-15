@@ -390,7 +390,11 @@ catch {
 
 # NVMe Overall Health Status
 
-$nvmeHealthStatus = "N/A"
+$nvmeHealthStatus = if ($nvmeTemperatureStatus -eq "UNKNOWN") {
+    "UNKNOWN"
+} else {
+    "N/A"
+}
 
 if (@($nvmeHealth).Count -gt 0) {
 
@@ -1090,8 +1094,16 @@ if ($nvmeHealth.Count -gt 0) {
     }
 }
 else {
-    Write-Host "No NVMe report created: No NVMe device detected." `
-        -ForegroundColor Gray
+    if ($nvmeHealthStatus -eq "UNKNOWN" -or
+        $nvmeTemperatureStatus -eq "UNKNOWN") {
+
+        Write-Host "No NVMe report created: NVMe scan or SMART information unavailable." `
+            -ForegroundColor Yellow
+    }
+    else {
+        Write-Host "No NVMe report created: No NVMe device detected." `
+            -ForegroundColor Gray
+    }
 }
 # Display results
 Write-Host "Disk status:    $diskStatus"
