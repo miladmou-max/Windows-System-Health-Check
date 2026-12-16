@@ -161,33 +161,49 @@ catch {
 # 3. Disk information
 Write-Host "`n--- Disk Information ---" -ForegroundColor Yellow
 
-$disks = @(
-    Get-CimInstance Win32_LogicalDisk |
-        Where-Object {
-            $_.DriveType -in @(2, 3, 4, 6) -and
-            $null -ne $_.Size -and
-            $_.Size -gt 0
-        } |
-        Select-Object @{
-            Name = "Name"
-            Expression = { $_.DeviceID.TrimEnd(':') }
-        }, @{
-            Name = "UsedGB"
-            Expression = {
-                [math]::Round(
-                    ($_.Size - $_.FreeSpace) / 1GB, 2
-                )
-            }
-        }, @{
-            Name = "FreeGB"
-            Expression = {
-                [math]::Round($_.FreeSpace / 1GB, 2)
-            }
-        }
-)
+$diskInfoAvailable = $true
 
+try {
+    $disks = @(
+        Get-CimInstance -ClassName Win32_LogicalDisk -ErrorAction Stop |
+            Where-Object {
+                $_.DriveType -in @(2, 3, 4, 6) -and
+                $null -ne $_.Size -and
+                $_.Size -gt 0
+            } |
+            Select-Object @{
+                Name = "Name"
+                Expression = { $_.DeviceID.TrimEnd(':') }
+            }, @{
+                Name = "UsedGB"
+                Expression = {
+                    [math]::Round(
+                        ($_.Size - $_.FreeSpace) / 1GB, 2
+                    )
+                }
+            }, @{
+                Name = "FreeGB"
+                Expression = {
+                    [math]::Round($_.FreeSpace / 1GB, 2)
+                }
+            }
+    )
+}
+catch {
+    $diskInfoAvailable = $false
+    $hadErrors = $true
+    $disks = @()
 
-$disks | Format-Table -AutoSize
+    Write-Log -Message "Could not collect logical disk information." `
+        -Level ERROR -ErrorRecord $_
+}
+
+if ($diskInfoAvailable) {
+    $disks | Format-Table -AutoSize
+}
+else {
+    Write-Warning "Disk information is unavailable. Disk status will be UNKNOWN."
+}
 
 # 4. Disk Health Monitoring (SMART)
 
@@ -991,7 +1007,10 @@ $diskWarning = @(
     $systemReport | Where-Object { $_.Status -eq "WARNING" }
 ).Count -gt 0
 
-if (@($systemReport).Count -eq 0) {
+if (-not $diskInfoAvailable) {
+    $diskStatus = "UNKNOWN"
+}
+elseif (@($systemReport).Count -eq 0) {
     $diskStatus = "WARNING"
 }
 elseif ($diskCritical) {
@@ -1065,7 +1084,8 @@ elseif ($diskStatus -eq "WARNING" -or
 
     $overallStatus = "WARNING"
 }
-elseif ($cpuStatus -eq "UNKNOWN" -or
+elseif ($diskStatus -eq "UNKNOWN" -or
+        $cpuStatus -eq "UNKNOWN" -or
         $ramStatus -eq "UNKNOWN" -or
         $physicalDiskStatus -eq "UNKNOWN" -or
         $nvmeHealthStatus -eq "UNKNOWN" -or
