@@ -122,9 +122,18 @@ Write-Log -Message "Computer: $env:COMPUTERNAME | User: $env:USERNAME" -Level IN
 # 1. Prepare report directory
 $reportDirectory = Join-Path $HOME "Documents\Windows-System-Health-Check"
 
-if (-not (Test-Path -Path $reportDirectory)) {
-    New-Item -Path $reportDirectory -ItemType Directory -Force |
-        Out-Null
+try {
+    if (-not (Test-Path -Path $reportDirectory -ErrorAction Stop)) {
+        New-Item -Path $reportDirectory -ItemType Directory -Force `
+            -ErrorAction Stop | Out-Null
+    }
+}
+catch {
+    Write-Log -Message "Could not create report directory: $reportDirectory" `
+        -Level ERROR -ErrorRecord $_
+
+    Write-Error "Health Check stopped because the report directory could not be created."
+    exit 1
 }
 
 Write-Host "==================================" -ForegroundColor Cyan
