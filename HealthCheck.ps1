@@ -34,10 +34,18 @@ param(
 # Logging Configuration
 
 $logFolder = Join-Path $PSScriptRoot "Logs"
+$loggingAvailable = $true
 
-if (-not (Test-Path $logFolder)) {
-    New-Item -Path $logFolder -ItemType Directory -Force |
-        Out-Null
+try {
+    if (-not (Test-Path $logFolder)) {
+        New-Item -Path $logFolder -ItemType Directory -Force `
+            -ErrorAction Stop | Out-Null
+    }
+}
+catch {
+    $loggingAvailable = $false
+
+    Write-Warning "Could not create Logs folder. File logging is unavailable: $($_.Exception.Message)"
 }
 
 $logFile = Join-Path $logFolder (
@@ -48,7 +56,21 @@ $eventLogFile = Join-Path $logFolder (
     "HealthCheck_Events_{0}.log" -f (Get-Date -Format "yyyy-MM-dd_HH-mm-ss")
 )
 
-Start-Transcript -Path $logFile -Append
+$transcriptStarted = $false
+
+if ($loggingAvailable) {
+    try {
+        Start-Transcript -Path $logFile -Append -ErrorAction Stop |
+            Out-Null
+
+        $transcriptStarted = $true
+    }
+    catch {
+        $loggingAvailable = $false
+
+        Write-Warning "Could not start transcript. File logging is unavailable: $($_.Exception.Message)"
+    }
+}
 # Error Tracking
 $hadErrors = $false
 
@@ -2089,10 +2111,12 @@ catch {
     Write-Warning "An error occurred during the completion process: $($_.Exception.Message)"
 }
 finally {
-    try {
-        Stop-Transcript -ErrorAction Stop
-    }
-    catch {
-        Write-Warning "Could not stop transcript: $($_.Exception.Message)"
+    if ($transcriptStarted) {
+        try {
+            Stop-Transcript -ErrorAction Stop | Out-Null
+        }
+        catch {
+            Write-Warning "Could not stop transcript: $($_.Exception.Message)"
+        }
     }
 }
