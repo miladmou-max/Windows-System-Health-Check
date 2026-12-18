@@ -137,3 +137,8 @@ Log and transcript files may also be created, depending on runtime conditions.
 ---
 
 *Developed as a practical portfolio project demonstrating Windows administration, system diagnostics, reporting, and IT automation skills.*
+
+## Report Preview
+
+![Health Report](HealthReport-Screenshot.png)
+
