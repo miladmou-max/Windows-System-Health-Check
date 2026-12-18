@@ -34,18 +34,25 @@ param(
 # Logging Configuration
 
 $logFolder = Join-Path $PSScriptRoot "Logs"
-$loggingAvailable = $true
+$eventLoggingAvailable = $false
+$transcriptStarted = $false
 
 try {
-    if (-not (Test-Path $logFolder)) {
+    if (-not (Test-Path -LiteralPath $logFolder -PathType Container -ErrorAction Stop)) {
         New-Item -Path $logFolder -ItemType Directory -Force `
             -ErrorAction Stop | Out-Null
     }
+
+    if (-not (Test-Path -LiteralPath $logFolder -PathType Container -ErrorAction Stop)) {
+        throw "Logs folder is not available after the creation attempt."
+    }
+
+    $eventLoggingAvailable = $true
 }
 catch {
-    $loggingAvailable = $false
+    $eventLoggingAvailable = $false
 
-    Write-Warning "Could not create Logs folder. File logging is unavailable: $($_.Exception.Message)"
+    Write-Warning "Could not prepare Logs folder. Event logging is unavailable: $($_.Exception.Message)"
 }
 
 $logFile = Join-Path $logFolder (
@@ -56,9 +63,7 @@ $eventLogFile = Join-Path $logFolder (
     "HealthCheck_Events_{0}.log" -f (Get-Date -Format "yyyy-MM-dd_HH-mm-ss")
 )
 
-$transcriptStarted = $false
-
-if ($loggingAvailable) {
+if ($eventLoggingAvailable) {
     try {
         Start-Transcript -Path $logFile -Append -ErrorAction Stop |
             Out-Null
@@ -66,9 +71,9 @@ if ($loggingAvailable) {
         $transcriptStarted = $true
     }
     catch {
-        $loggingAvailable = $false
+        $transcriptStarted = $false
 
-        Write-Warning "Could not start transcript. File logging is unavailable: $($_.Exception.Message)"
+        Write-Warning "Could not start transcript. Event logging may still continue: $($_.Exception.Message)"
     }
 }
 # Error Tracking
@@ -98,11 +103,15 @@ function Write-Log {
         $logMessage += " | Command: $($ErrorRecord.InvocationInfo.MyCommand)"
     }
 
-    try {
-        Add-Content -Path $eventLogFile -Value $logMessage -ErrorAction Stop
-    }
-    catch {
-        Write-Warning "Could not write to event log: $($_.Exception.Message)"
+    if ($eventLoggingAvailable) {
+        try {
+            Add-Content -Path $eventLogFile -Value $logMessage -ErrorAction Stop
+        }
+        catch {
+            $script:eventLoggingAvailable = $false
+
+            Write-Warning "Event logging has been disabled because the event log file could not be written: $($_.Exception.Message)"
+        }
     }
 
     switch ($Level) {
@@ -568,6 +577,11 @@ catch {
 
 Write-Host "`n--- CPU Information ---" -ForegroundColor Yellow
 
+# Initialize CPU values so downstream reports never reuse stale data.
+$cpuUsage = "N/A"
+$cpuStatus = "UNKNOWN"
+$cpuReport = $null
+
 try {
     $cpuSamples = Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor `
         -Filter "Name='_Total'" -ErrorAction Stop
@@ -576,16 +590,25 @@ try {
         throw "CPU performance data is unavailable."
     }
 
-    $cpuUsage = [math]::Round($cpuSamples.PercentProcessorTime, 2)
+    $rawCpuUsage = $cpuSamples.PercentProcessorTime
 
-    # CPU Test Mode
+    if (
+        $null -eq $rawCpuUsage -or
+        $rawCpuUsage -lt 0 -or
+        $rawCpuUsage -gt 100
+    ) {
+        throw "CPU usage data contains an invalid value."
+    }
 
-if ($TestMode -eq "Warning") {
-    $cpuUsage = 85
-}
-elseif ($TestMode -eq "Critical") {
-    $cpuUsage = 95
-}
+    $cpuUsage = [math]::Round([double]$rawCpuUsage, 2)
+
+    # CPU Test Mode - simulate Warning or Critical conditions.
+    if ($TestMode -eq "Warning") {
+        $cpuUsage = 85
+    }
+    elseif ($TestMode -eq "Critical") {
+        $cpuUsage = 95
+    }
 
     if ($cpuUsage -ge 90) {
         $cpuStatus = "CRITICAL"
@@ -597,18 +620,38 @@ elseif ($TestMode -eq "Critical") {
         $cpuStatus = "OK"
     }
 
-    $cpuReport = [PSCustomObject]@{
-        ComputerName = $env:COMPUTERNAME
-        ReportDate   = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-        CPUUsage     = $cpuUsage
-        Status       = $cpuStatus
+    if ($TestMode -ne "None") {
+        Write-Host "Simulated CPU condition: $cpuStatus" `
+            -ForegroundColor Magenta
     }
 
     Write-Host "CPU Usage: $cpuUsage %"
     Write-Host "CPU Status: $cpuStatus"
+}
+catch {
+    $hadErrors = $true
 
-    $cpuCsvPath = Join-Path $reportDirectory "CPUReport.csv"
+    $cpuUsage = "N/A"
+    $cpuStatus = "UNKNOWN"
 
+    Write-Host "CPU information unavailable. Status: UNKNOWN." `
+        -ForegroundColor Yellow
+
+    Write-Log -Message "CPU information unavailable." `
+        -Level ERROR -ErrorRecord $_
+}
+
+# Create the CPU report even when CPU metrics could not be collected.
+$cpuReport = [PSCustomObject]@{
+    ComputerName = $env:COMPUTERNAME
+    ReportDate   = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+    CPUUsage     = $cpuUsage
+    Status       = $cpuStatus
+}
+
+$cpuCsvPath = Join-Path $reportDirectory "CPUReport.csv"
+
+try {
     $cpuReport | Export-Csv -Path $cpuCsvPath `
         -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
 
@@ -617,10 +660,7 @@ elseif ($TestMode -eq "Critical") {
 catch {
     $hadErrors = $true
 
-    $cpuStatus = "UNKNOWN"
-    $cpuUsage = "N/A"
-
-    Write-Log -Message "CPU information unavailable." `
+    Write-Log -Message "Could not save CPU report." `
         -Level ERROR -ErrorRecord $_
 }
 
@@ -628,13 +668,31 @@ catch {
 
 Write-Host "`n--- RAM Information ---" -ForegroundColor Yellow
 
+# Initialize RAM values so downstream reports never reuse stale data.
+$totalRAMGB = "N/A"
+$usedRAMGB = "N/A"
+$freeRAMGB = "N/A"
+$ramUsage = "N/A"
+$ramStatus = "UNKNOWN"
+$ramReport = $null
+
 try {
     $osMemory = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
 
     $totalRAM = $osMemory.TotalVisibleMemorySize
-    $freeRAM = $osMemory.FreePhysicalMemory
-    $usedRAM = $totalRAM - $freeRAM
+$freeRAM = $osMemory.FreePhysicalMemory
 
+if (
+    $null -eq $totalRAM -or
+    $null -eq $freeRAM -or
+    $totalRAM -le 0 -or
+    $freeRAM -lt 0 -or
+    $freeRAM -gt $totalRAM
+) {
+    throw "RAM information contains invalid values."
+}
+
+$usedRAM = $totalRAM - $freeRAM
     $totalRAMGB = [math]::Round($totalRAM / 1MB, 2)
     $freeRAMGB = [math]::Round($freeRAM / 1MB, 2)
     $usedRAMGB = [math]::Round($usedRAM / 1MB, 2)
@@ -719,19 +777,62 @@ try {
 catch {
     $hadErrors = $true
 
+    $totalRAMGB = "N/A"
+    $usedRAMGB = "N/A"
+    $freeRAMGB = "N/A"
+    $ramUsage = "N/A"
     $ramStatus = "UNKNOWN"
+
+    $ramReport = [PSCustomObject]@{
+        ComputerName = $env:COMPUTERNAME
+        ReportDate   = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+        TotalRAMGB   = $totalRAMGB
+        UsedRAMGB    = $usedRAMGB
+        FreeRAMGB    = $freeRAMGB
+        UsagePercent = $ramUsage
+        Status       = $ramStatus
+    }
 
     Write-Log -Message "Could not collect RAM information." `
         -Level ERROR -ErrorRecord $_
+
+    # Attempt to save an UNKNOWN RAM report even when collection fails.
+    try {
+        $ramReportPath = Join-Path $reportDirectory "RAMReport.csv"
+
+        $ramReport | Export-Csv -Path $ramReportPath `
+            -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+
+        Write-Host "RAM report saved with UNKNOWN status: $ramReportPath" `
+            -ForegroundColor Yellow
+    }
+    catch {
+        $hadErrors = $true
+
+        Write-Log -Message "Could not save RAM report with UNKNOWN status." `
+            -Level ERROR -ErrorRecord $_
+    }
 }
 
 # 11. Battery Monitoring
 
 Write-Host "`n--- Battery Information ---" -ForegroundColor Yellow
-$batteryInfo = Get-CimInstance -ClassName Win32_Battery `
-    -ErrorAction SilentlyContinue
+$batteryQueryFailed = $false
+$batteryInfo = $null
 
-if ($null -eq $batteryInfo) {
+try {
+    $batteryInfo = Get-CimInstance -ClassName Win32_Battery `
+        -ErrorAction Stop
+}
+catch {
+    $batteryQueryFailed = $true
+    $batteryStatus = "UNKNOWN"
+
+    Write-Log -Message "Could not query Win32_Battery. Battery status is UNKNOWN." `
+        -Level WARNING -ErrorRecord $_
+}
+
+if (-not $batteryQueryFailed -and $null -eq $batteryInfo) {
     $batteryStatus = "N/A"
 }
 if (-not $BatteryFailed -and $null -ne $batteryInfo) {
@@ -858,9 +959,50 @@ catch {
     }
 }
 }
+# Handle battery query failures separately from systems without a battery
+
+if (-not $BatteryFailed -and $batteryQueryFailed) {
+
+    $designCapacity = "N/A"
+    $fullChargeCapacity = "N/A"
+    $batteryHealth = "N/A"
+    $batteryWear = "N/A"
+    $batteryStatus = "UNKNOWN"
+
+    $batteryReport = [PSCustomObject]@{
+        ComputerName          = $env:COMPUTERNAME
+        ReportDate            = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+        DesignCapacitymWh     = $designCapacity
+        FullChargeCapacitymWh = $fullChargeCapacity
+        BatteryHealthPercent  = $batteryHealth
+        BatteryWearPercent    = $batteryWear
+        Status                = $batteryStatus
+        StatusReason          = "Win32_Battery query failed."
+    }
+
+    Write-Host "Battery information could not be queried. Status: UNKNOWN." `
+        -ForegroundColor Yellow
+
+    try {
+        $batteryCsvPath = Join-Path $reportDirectory "BatteryReport.csv"
+
+        $batteryReport | Export-Csv -Path $batteryCsvPath `
+            -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+
+        Write-Host "Battery report saved: $batteryCsvPath" `
+            -ForegroundColor Green
+    }
+    catch {
+        $hadErrors = $true
+
+        Write-Log -Message "Could not save battery report after Win32_Battery query failure." `
+            -Level ERROR -ErrorRecord $_
+    }
+}
+
 # Handle systems without a battery
 
-if (-not $BatteryFailed -and $null -eq $batteryInfo) {
+if (-not $BatteryFailed -and -not $batteryQueryFailed -and $null -eq $batteryInfo) {
 
     $designCapacity = "N/A"
     $fullChargeCapacity = "N/A"
@@ -882,13 +1024,21 @@ if (-not $BatteryFailed -and $null -eq $batteryInfo) {
     Write-Host "No battery detected. Battery monitoring skipped." `
         -ForegroundColor Gray
 
-    $batteryCsvPath = Join-Path $reportDirectory "BatteryReport.csv"
+    try {
+        $batteryCsvPath = Join-Path $reportDirectory "BatteryReport.csv"
 
-    $batteryReport | Export-Csv -Path $batteryCsvPath `
-        -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+        $batteryReport | Export-Csv -Path $batteryCsvPath `
+            -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
 
-    Write-Host "Battery report saved: $batteryCsvPath" `
-        -ForegroundColor Green
+        Write-Host "Battery report saved: $batteryCsvPath" `
+            -ForegroundColor Green
+    }
+    catch {
+        $hadErrors = $true
+
+        Write-Log -Message "Could not save BatteryReport.csv for a system without a battery." `
+            -Level ERROR -ErrorRecord $_
+    }
 }
 # Manual Battery Failure Override
 
@@ -914,14 +1064,27 @@ if ($BatteryFailed) {
     Write-Host "Battery Status: FAILED" -ForegroundColor Red
     Write-Host "Reason: Battery cannot power the laptop without AC adapter."
 
-    $batteryCsvPath = Join-Path $reportDirectory "BatteryReport.csv"
+    try {
+        $batteryCsvPath = Join-Path $reportDirectory "BatteryReport.csv"
 
-    $batteryReport | Export-Csv -Path $batteryCsvPath `
-        -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+        $batteryReport | Export-Csv -Path $batteryCsvPath `
+            -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+
+        Write-Host "Battery report saved: $batteryCsvPath" `
+            -ForegroundColor Green
+    }
+    catch {
+        $hadErrors = $true
+
+        Write-Log -Message "Could not save BatteryReport.csv for the simulated battery failure." `
+            -Level ERROR -ErrorRecord $_
+    }
 }
 
 # 12. Network connectivity test
 Write-Host "`n--- Network Test ---" -ForegroundColor Yellow
+
+$networkResult = $null
 
 try {
     $networkTest = Test-NetConnection www.microsoft.com `
@@ -953,6 +1116,8 @@ catch {
 
 # 13. Service status summary
 Write-Host "`n--- Service Status Summary ---" -ForegroundColor Yellow
+
+$serviceReport = $null
 
 try {
     $allServices = @(Get-Service -ErrorAction Stop)
@@ -1089,7 +1254,8 @@ elseif ($diskStatus -eq "UNKNOWN" -or
         $ramStatus -eq "UNKNOWN" -or
         $physicalDiskStatus -eq "UNKNOWN" -or
         $nvmeHealthStatus -eq "UNKNOWN" -or
-        $nvmeTemperatureStatus -eq "UNKNOWN") {
+        $nvmeTemperatureStatus -eq "UNKNOWN" -or
+        $batteryStatus -eq "UNKNOWN") {
 
     $overallStatus = "UNKNOWN"
 }
@@ -1199,7 +1365,7 @@ catch {
 }
 
 
-# 16. Historical Health Monitoring
+# 15. Historical Health Monitoring
 
 try {
     $historyPath = Join-Path $reportDirectory "HealthHistory.csv"
@@ -2109,7 +2275,7 @@ catch {
 }
 
 
-# 16. Completion
+# 17. Completion
 
 try {
     Write-Host "`n==================================" -ForegroundColor Cyan
